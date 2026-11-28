@@ -1,0 +1,8 @@
+from fastapi import APIRouter
+
+from .bench_api import router as bench
+from .loans_api import router as library
+
+router = APIRouter()
+router.include_router(bench)
+router.include_router(library)
