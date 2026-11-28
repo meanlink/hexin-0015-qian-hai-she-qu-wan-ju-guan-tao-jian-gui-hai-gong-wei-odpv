@@ -39,14 +39,28 @@
 - 规划工作量取预测泊松分布的 90% 分位，与值班分钟除以每件标准清点用时所得的工作量上限相比较。调班必须引用该日预测，工位量不得低于已占用量。
 - 合成的历史归还量验证 API 和流程。预测时段还需预先发布完整日历，28 个可用工作日是本实现的最小训练样本。
 
+## 缺件追收分组
+
+馆员每天只够催收少量缺件票，接口按这个流程安排：
+
+- `POST /shortage/lists/{day}` 以 `quota`（当天能催收的票数）开当天名单。名单一天只开一次；两人同时提交或同一天重试都返回同一份名单，分组与派单不重复。参数与首次提交不同也不会改组。
+- `GET /shortage/lists/{day}` 查看名单、分组、每票的七天结果与两组对比。`POST /shortage/lists/{day}/dispatch` 只补发催收组尚未派出的票。
+- 候选票按相同抽签顺序取最多两倍 `quota` 入册，催收组取前 `quota` 张，其余进等补件组，因此两组来自同一抽签、催收量不超过馆员当天能力。
+- 选票分两段：满七天的等补件票样本不够（少于 `SHORTAGE_MIN_TRAINING`，默认 10），或样本只有一种结果时用当日固定种子抽签；样本够且两种结果都有时按估分从高到低挑。
+- 每票只分一次组，抽签决定进 `chase`（催收）还是 `wait`（等补件）。催收组当天派单；等补件组在七天内不派单，数据库触发器拒绝提前派单。
+- `POST /shortage/settle` 可查任意日期的结算，`GET /shortage/report?start=&end=` 汇总区间。满七天按原组比较七天内的补齐结果，未派单的票照样计入分母。
+- 估分目标是七天后仍缺件的概率，只用满七天的等补件组票训练。每票的 `features` 在分组前落库（`features_at` 为快照时刻），训练与估分都不读分组后产生的记录。
+- 补齐以清点数与补件台账为准：某票的缺口在七天窗口内被补满即算补齐，窗口后才补满仍算未补齐；结算重跑不会改写已记录的结果。
+
 ## 主要文件
 
 | 目录 | 职责 |
 |---|---|
-| backend/domain | 流通、预约、工作台、清点追收、时序预测和演示数据 |
-| backend/migrations | 套件关系、预约约束、原始清点与追收、日计数与调班依据 |
+| backend/domain | 流通、预约、工作台、清点追收、缺件追收分组、时序预测和演示数据 |
+| backend/migrations | 套件关系、预约约束、原始清点与追收、缺件名单与分组派单、日计数与调班依据 |
 | backend/core | FastAPI、JWT、审计、数据库和队列 |
+| backend/tests | 缺件追收分组的随机化、幂等与结算测试（需 `DATABASE_URL`） |
 
-工位 open、closed、holiday 状态定义于 020_inspection_bench.sql，并由 bench.py、bench_views.py、calendar.py 使用。返还票 out、arrived、shortage、returned 在 010_kit_circulation.sql 定义，流通、预约、清点及追收使用该组状态。
+工位 open、closed、holiday 状态定义于 020_inspection_bench.sql，并由 bench.py、bench_views.py、calendar.py 使用。返还票 out、arrived、shortage、returned 在 010_kit_circulation.sql 定义，流通、预约、清点及追收使用该组状态。缺件名单、分组与派单定义于 050_shortage_outreach.sql，由 shortage.py 使用。
 
 代码使用 MIT License。
